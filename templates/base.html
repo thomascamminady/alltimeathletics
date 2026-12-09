@@ -3,8 +3,11 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <link rel="icon" href="data:," />
-        <link rel="apple-touch-icon" href="data:," />
+        <link
+            rel="icon"
+            type="image/svg+xml"
+            href="{{ static_root }}favicon.svg?v={{ static_version }}"
+        />
         <title>
             {% block title %}All-Time Athletics — data view{% endblock %}
         </title>

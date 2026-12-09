@@ -58,13 +58,16 @@ KNOWN_FUTURE_DATE_TYPOS: set[tuple[str, str, str, date]] = {
     ("w_400ok", "Sada Williams", "Shaoxing", date(2026, 6, 15)),
     ("w_400ok", "Stacey Ann Williams", "Shaoxing", date(2026, 6, 15)),
     ("w_400ok", "Roxana Gómez", "Shaoxing", date(2026, 6, 15)),
+    # Halberstadt dated ``31.07.2027`` upstream (seen in the December 2026
+    # scrape) — a year ahead, presumably the 2026 meeting.
+    ("mpoleok", "Ernest John Obiena", "Halberstadt", date(2027, 7, 31)),
 }
 
 
 @pytest.fixture(scope="module")
 def df() -> pl.DataFrame:
     if not PARQUET.exists():
-        pytest.skip(f"{PARQUET} not present; run `make scrape`")
+        pytest.skip(f"{PARQUET} not present; run `make data` (or `make scrape`)")
     return pl.read_parquet(PARQUET)
 
 

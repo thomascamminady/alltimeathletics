@@ -40,19 +40,143 @@ def _athlete_slug(name: str | None, country: str | None, dob: date | None) -> st
     return "-".join(parts)
 
 
-def _athlete_slug_expr() -> pl.Expr:
-    """Polars expression that materialises ``athlete_slug`` per row.
+# A row without an exact DOB joins an athlete who has one only if that athlete
+# would have been between these ages (in years) at every such performance.
+# Guards against merging two namesakes from different eras.
+_ATTACH_MIN_AGE = 12
+_ATTACH_MAX_AGE = 50
+_DAYS_PER_YEAR = 365.25
 
-    Implemented via ``map_elements`` because the slug requires Unicode
-    folding + regex, which polars can't do natively. Relays return ``""``.
+_IDENTITY_KEYS = ["name", "country", "dob", "dob_precision"]
+
+
+def _assign_athletes(df: pl.DataFrame) -> tuple[pl.DataFrame, dict[str, dict[str, Any]]]:
+    """Add an ``athlete_slug`` column and return per-athlete header metadata.
+
+    Larsson prints name, country and DOB on every row, but one athlete can
+    appear under several countries (a change of allegiance: Merlene Ottey is
+    JAM and SLO) or without a full DOB on some lists. Keying athletes on
+    ``(name, country, dob)`` split those careers across pages, so identity is
+    resolved in two steps:
+
+    1. Rows with an exact (day-precision) DOB form one athlete per
+       ``(name, dob)``, whatever the country. The athlete's country is the one
+       with the most performances (ties: the most recent), which keeps the
+       existing page URL for the bulk of their career.
+    2. Rows with a year-only or missing DOB join a step-1 athlete when exactly
+       one candidate shares their name and country, has the same birth year
+       (for year-only DOBs), and would have been a plausible age at those
+       performances. Otherwise they stay a separate athlete, as before.
+
+    Relays (the "name" is a team) and nameless rows get ``""``.
+
+    Returns the frame (row order unchanged) and a map from slug to
+    ``{"country": str, "dob": str | None, "countries": list[str]}``.
     """
+    is_person = (pl.col("family") != "relay") & pl.col("name").is_not_null()
+    ids = (
+        df.filter(is_person)
+        .group_by(_IDENTITY_KEYS)
+        .agg(
+            pl.col("date").min().alias("first_date"),
+            pl.col("date").max().alias("last_date"),
+            pl.len().alias("n"),
+        )
+    )
 
-    def _slug(row: dict[str, Any]) -> str:
-        if row["family"] == "relay":
-            return ""
-        return _athlete_slug(row["name"], row["country"], row["dob"])
+    # Step 1: one athlete per (name, exact dob).
+    exact = ids.filter(pl.col("dob_precision") == "day")
+    persons = exact.group_by("name", "dob").agg(
+        pl.col("country")
+        .sort_by(
+            ["n", "last_date", "country"],
+            descending=[True, True, False],
+            nulls_last=True,
+        )
+        .first()
+        .alias("person_country"),
+    )
 
-    return pl.struct(["family", "name", "country", "dob"]).map_elements(_slug, return_dtype=pl.Utf8)
+    # Step 2: attach year-only / missing-DOB identities to a unique candidate.
+    candidates = exact.select("name", "country", pl.col("dob").alias("cand_dob")).unique()
+    age_days = pl.lit(_DAYS_PER_YEAR)
+    attached = (
+        ids.filter(pl.col("dob_precision").ne_missing("day"))
+        .join(candidates, on=["name", "country"], how="inner")
+        .filter(
+            pl.col("dob").is_null() | (pl.col("dob").dt.year() == pl.col("cand_dob").dt.year()),
+            (
+                (pl.col("first_date") - pl.col("cand_dob")).dt.total_days()
+                >= _ATTACH_MIN_AGE * age_days
+            ).fill_null(True),
+            (
+                (pl.col("last_date") - pl.col("cand_dob")).dt.total_days()
+                <= _ATTACH_MAX_AGE * age_days
+            ).fill_null(True),
+        )
+        .filter(pl.len().over(_IDENTITY_KEYS) == 1)
+        .select(*_IDENTITY_KEYS, pl.col("cand_dob").alias("person_dob"))
+    )
+
+    resolved = (
+        ids.join(attached, on=_IDENTITY_KEYS, how="left", nulls_equal=True)
+        .with_columns(
+            pl.when(pl.col("dob_precision") == "day")
+            .then(pl.col("dob"))
+            .otherwise(pl.col("person_dob"))
+            .alias("person_dob")
+        )
+        .join(
+            persons.rename({"dob": "person_dob"}),
+            on=["name", "person_dob"],
+            how="left",
+        )
+        # Unattached identities keep their own country and (partial) dob.
+        .with_columns(
+            pl.coalesce("person_country", "country").alias("athlete_country"),
+            pl.coalesce("person_dob", "dob").alias("athlete_dob"),
+        )
+        .with_columns(
+            pl.struct("name", "athlete_country", "athlete_dob")
+            .map_elements(
+                lambda r: _athlete_slug(r["name"], r["athlete_country"], r["athlete_dob"]),
+                return_dtype=pl.Utf8,
+            )
+            .alias("athlete_slug")
+        )
+    )
+
+    out = df.join(
+        resolved.select(*_IDENTITY_KEYS, "athlete_slug"),
+        on=_IDENTITY_KEYS,
+        how="left",
+        nulls_equal=True,
+        maintain_order="left",
+    ).with_columns(
+        pl.when(is_person)
+        .then(pl.col("athlete_slug").fill_null(""))
+        .otherwise(pl.lit(""))
+        .alias("athlete_slug")
+    )
+
+    meta: dict[str, dict[str, Any]] = {}
+    for r in (
+        resolved.filter(pl.col("athlete_slug") != "")
+        .group_by("athlete_slug")
+        .agg(
+            pl.col("athlete_country").first(),
+            pl.col("athlete_dob").first(),
+            pl.col("country").drop_nulls().unique().sort().alias("countries"),
+        )
+        .iter_rows(named=True)
+    ):
+        dob = r["athlete_dob"]
+        meta[r["athlete_slug"]] = {
+            "country": r["athlete_country"],
+            "dob": str(dob) if dob is not None else None,
+            "countries": r["countries"],
+        }
+    return out, meta
 
 
 _W_EVENT_LABELS: dict[str, str] = {}
@@ -199,6 +323,7 @@ def _render_athlete_pages(
     wr_values: Mapping[str, float],
     main_section_by_slug: Mapping[str, str],
     flags_json: str,
+    athlete_meta: Mapping[str, Mapping[str, Any]],
 ) -> tuple[int, list[dict[str, Any]]]:
     """Render one HTML per athlete with all their entries inlined.
 
@@ -234,11 +359,15 @@ def _render_athlete_pages(
     for r in rows:
         slug = r["athlete_slug"]
         if slug not in meta_by_slug:
+            # Country/DOB come from identity resolution (``_assign_athletes``):
+            # a merged athlete's rows may disagree on both.
+            resolved = athlete_meta[slug]
             meta_by_slug[slug] = {
                 "slug": slug,
                 "name": r["name"],
-                "country": r["country"],
-                "dob": str(r["dob"]) if r["dob"] is not None else None,
+                "country": resolved["country"],
+                "dob": resolved["dob"],
+                "other_countries": [c for c in resolved["countries"] if c != resolved["country"]],
             }
             entries_by_slug[slug] = []
             events_by_slug[slug] = set()

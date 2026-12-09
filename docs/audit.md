@@ -5,73 +5,16 @@ ranked by the project's priority order:
 **(1) data accuracy → (2) simplicity & accessibility → (3) functionality.**
 
 This supersedes the 2026-04-30 edition. Items resolved since then are listed at
-the bottom so the history is visible.
+the bottom so the history is visible. Last updated 2026-12-09.
 
 ---
 
 ## Tier 1 — data accuracy
 
-### 1.1 `mhmaraok` main list is mislabeled `a=slightly downhill` 🐛 (NEW)
-The men's half-marathon page opens with
-`<A name="1"><H3>a=slightly downhill</h3></A>` — but that `<H3>` is a **footnote
-legend** explaining the `a=` annotation, not a section title. The data that
-follows is the canonical main list (the Jump-to nav correctly says
-anchor 1 = `main list`). `parse._inline_title_for_anchor` prefers the inline
-`<H3>`, so **all 4,211 rows get `section = "a=slightly downhill"`**.
-
-Impact: the analytics page shows *"Canonical list: a=slightly downhill"*, the
-SQL example queries' `section LIKE 'All-time%' OR 'main list'` filter misses the
-event entirely, and `main_section` detection is wrong. The marks/names/dates
-themselves are correct — it's a labeling bug, but it corrupts the `section`
-column and every canonical-section consumer.
-
-**Fix:** in `_inline_title_for_anchor` (or its caller), reject titles that look
-like annotation legends — e.g. match `^.{1,3}\s*=` or a leading `+`/`*`/`a=` —
-and fall back to the Jump-to nav title for that anchor. Add a fixture for
-`mhmaraok` asserting `main list` is present. After fixing, re-check the broader
-class: `section` values containing `=` or starting with `+`/`*`.
-
-### 1.2 Six rows have a positive wind value bleeding into `name` 🐛 (STILL OPEN)
-Larsson usually writes wind with a sign (`+1.4`) but occasionally omits it
-(`1.4`). `_WIND_RE = ^[+\-±]\d+[.,]\d+$` requires the sign, so the unsigned
-reading is left in the token stream and absorbed into the athlete name:
-
-| event_slug | source mark / wind | parsed name |
-|---|---|---|
-| `m_200ok` | 20.27  `1.4` | `1.4 Leon Reid` |
-| `m_200ok` | 20.31  `1.6` | `1.6 Andre Ewers` |
-| `m_200ok` | 20.37  `0.5` | `0.5 Clement Campbell` |
-| `m_200ok` | 20.38  `0.1` | `0.1 Jorge Henrique da Costa Vides` |
-| `mtripok` | 17.29  `0.6` | `0.6 Pedro Pablo Pichardo` |
-| `w_100no` | 11.04  `5.6` | `5.6 Kelliann Baptiste` |
-
-The wind is lost, the name is wrong, and each produces a junk athlete page
-(`/athlete/1-4-leon-reid.html`). **Fix:** in `_maybe_extract_wind`, also accept
-an unsigned decimal (`^\d+[.,]\d+$`) at the wind cursor position for wind-family
-events — a real name token is never a bare decimal there. Add a regression test:
-no `name` matches `^\d+[.,]\d+\s`.
-
-### 1.3 "Top mark" / WR holder is non-deterministic among tied marks (STILL OPEN)
-`_compute_event_analytics` does `canonical.sort("mark_value", descending=...)`
-(site.py:1204) and takes row 0. When several athletes share the top mark (51
-sections have tied rank-1 rows — legitimate), which holder is shown depends on
-parquet row order. **Fix:** add a stable tiebreaker — `sort(["mark_value",
-"date", "name"])` — so the earliest-set (and then alphabetical) mark wins
-consistently. Same pattern for the 10th/100th-place rows.
-
-### 1.4 Catalogue-driven typo detection is still manual & time-coupled (PARTIALLY ADDRESSED)
-`test_catalogued_typos_still_present` is now existence-based (good — it no longer
-breaks when wall-clock passes a catalogued date). But `test_dates_make_sense`
-still hard-fails the weekly cron whenever Larsson types a new future date, until
-a human catalogues it. Consider: warn-and-summarize for dates ≤ ~30 days ahead
-(plausibly a pre-loaded start list), hard-fail only for far-future dates (the
-year-typo signature). Lower urgency now that the existence test is fixed.
-
-### 1.5 Per-row date-precision is not surfaced (DESIGN GAP)
-Year-only DOBs are stored as `YYYY-01-01` with `dob_precision='year'`, which is
-good — but consumers of the parquet can't tell a real Jan-1 birthday from an
-imputed one without reading `dob_precision`. This is documented behaviour;
-just make sure the README's schema table calls it out (see 2.2).
+All Tier 1 items (1.1 mislabeled `mhmaraok` section, 1.2 unsigned wind in
+names, 1.3 non-deterministic top-mark holder, 1.4 near-future date gate) were
+completed on 2026-06-08 — see the "Resolved" section below. 1.5 (year-only
+DOBs) is documented in the README's schema notes.
 
 ---
 
@@ -88,6 +31,29 @@ were completed on 2026-06-08 — see the "Resolved" section below.
 All Tier 3 items (3.1–3.6) are complete — see the "Resolved" section below.
 
 ---
+
+## Resolved 2026-12-09 (CI reliability, repo size, athlete identity)
+
+- ✅ **Weekly refresh broke for five weeks (2026-10-12 → 11-09).** With
+  `requires-python = ">=3.13"` and no pin, uv picked Python 3.15 on the runner,
+  where pyarrow 24 has no wheels; it recovered only because the runner image
+  changed. Python is now pinned in `.python-version`.
+- ✅ **The "nothing changed" gate never fired**: `manifest.json` carries the
+  scrape timestamp, so `git diff data/` always differed and every run
+  committed, released and redeployed. The refresh now compares the new
+  parquet's content with the latest release and stops if they are equal.
+- ✅ **Repository growth**: the ~10 MB parquet was committed every week
+  (`.git` reached ~170 MB). Data now lives only on GitHub Releases; CI, the
+  deploy and `make data` download it.
+- ✅ **Site size vs the 1 GB Pages limit**: ~11 KB of identical JS was inlined
+  into each of ~21.5k athlete pages. It is now `static/athlete.js`. The
+  cache-busting hash covers every static file, not just `style.css`.
+- ✅ **Split athlete careers**: athletes were keyed on `(name, country, dob)`,
+  so 354 athletes who changed country (e.g. Merlene Ottey, JAM → SLO) had
+  one page per country, and rows with a partial DOB formed separate athletes.
+  `athletes._assign_athletes` merges them conservatively.
+- ✅ Actions bumped off the deprecated Node 20 runtime; CI also checks
+  `ruff format`; two new upstream date typos catalogued.
 
 ## Resolved 2026-07-20 (stop the maintenance treadmill)
 

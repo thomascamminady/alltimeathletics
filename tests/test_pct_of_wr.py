@@ -46,7 +46,7 @@ ALLOWED_OVER_100: dict[tuple[str, str, str], str] = {}
 @pytest.fixture(scope="module")
 def df() -> pl.DataFrame:
     if not PARQUET.exists():
-        pytest.skip(f"{PARQUET} not present; run `make scrape`")
+        pytest.skip(f"{PARQUET} not present; run `make data` (or `make scrape`)")
     return pl.read_parquet(PARQUET)
 
 

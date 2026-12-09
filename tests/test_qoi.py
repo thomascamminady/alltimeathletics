@@ -93,6 +93,9 @@ KNOWN_BAD_AGE_ROWS: set[tuple[str, str, date]] = {
     ("w_400ok", "Lurdes Gloria Manuel", date(2002, 6, 10)),
     ("w_400ok", "Natalia Bukowiecka", date(2002, 6, 10)),
     ("w_400ok", "Nickisha Pryce", date(2002, 6, 10)),
+    # Chorzów 10.08 dated ``23.08.2006`` upstream; Kennedy was born in 2003, so
+    # the year is a typo (presumably 2025, when his other sub-10.1s are dated).
+    ("m_100ok", "Lachlan Kennedy", date(2006, 8, 23)),
 }
 
 # Annotations Larsson uses on marks. New entries here = test failure prompting
@@ -134,7 +137,7 @@ KNOWN_MARK_ANNOTATIONS: set[str] = {
 @pytest.fixture(scope="module")
 def df() -> pl.DataFrame:
     if not PARQUET.exists():
-        pytest.skip(f"{PARQUET} not present; run `make scrape`")
+        pytest.skip(f"{PARQUET} not present; run `make data` (or `make scrape`)")
     return pl.read_parquet(PARQUET)
 
 

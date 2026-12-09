@@ -29,7 +29,7 @@ PARQUET = REPO_ROOT / "data" / "alltime_athletics.parquet"
 @pytest.fixture(scope="module")
 def df() -> pl.DataFrame:
     if not PARQUET.exists():
-        pytest.skip(f"{PARQUET} not present; run `make scrape`")
+        pytest.skip(f"{PARQUET} not present; run `make data` (or `make scrape`)")
     return pl.read_parquet(PARQUET)
 
 

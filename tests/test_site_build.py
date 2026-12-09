@@ -61,3 +61,27 @@ def test_no_jinja_errors_in_athlete_page(built_site: Path) -> None:
     assert "Usain Bolt" in content
     assert 'class="primary-nav"' in content
     assert 'class="nav-tab nav-tab-active"' in content
+
+
+def test_athlete_page_loads_shared_script(built_site: Path) -> None:
+    """Athlete pages inline only their data; the chart/table code is one cached file.
+
+    Inlining ~11 KB of identical JS into ~21k pages roughly doubled the site's
+    size, which matters against GitHub Pages' 1 GB limit.
+    """
+    content = (built_site / "athlete" / "usain-bolt-jam-19860821.html").read_text()
+    assert "static/athlete.js?v=" in content
+    assert "function renderChart" not in content
+    assert (built_site / "static" / "athlete.js").exists()
+
+
+def test_static_hash_covers_every_asset(tmp_path: Path) -> None:
+    from alltimeathletics.site import _hash_static_assets
+
+    (tmp_path / "style.css").write_text("body {}")
+    (tmp_path / "app.js").write_text("let a = 1;")
+    before = _hash_static_assets(tmp_path)
+    assert before == _hash_static_assets(tmp_path)  # deterministic
+
+    (tmp_path / "app.js").write_text("let a = 2;")
+    assert _hash_static_assets(tmp_path) != before
