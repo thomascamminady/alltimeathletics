@@ -15,14 +15,9 @@ wheels/
 # Rendered site (built in CI)
 site/
 
-# Per-event JSON is derived from the parquet at site-render time.
-# Keeping it out of git means a weekly data refresh diff is ~5 MB of parquet,
-# not ~80 MB of JSON.
-data/events/
+# Data is published on GitHub Releases, not committed: a weekly ~10 MB parquet
+# grew the repository without bound. `make data` downloads the latest snapshot,
+# `make scrape` rebuilds it locally. Everything else under data/ (per-event
+# JSON, plotting scratch) is derived too.
+data/
 .claude
-
-# Local plotting scratch (one-off WR experiments; the maintained script is scripts/plot.py)
-data/*.png
-data/*.sh
-data/wr_plot.py
-data/mmaraok_wr.csv

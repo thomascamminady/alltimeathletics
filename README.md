@@ -1,14 +1,13 @@
 # alltimeathletics
 
-A data-analysis-friendly mirror of [Peter Larsson's all-time athletics
-lists](http://www.alltime-athletics.com), maintained as a private repo
-for now.
+An unofficial, data-analysis-friendly mirror of [Peter Larsson's all-time
+athletics lists](http://www.alltime-athletics.com), browsable at
+**<https://camminady.dev/alltimeathletics/>**.
 
 > **All performance data is © Peter Larsson and is sourced from
 > [alltime-athletics.com](http://www.alltime-athletics.com).** This project
-> re-formats those lists into a parquet file for personal data-analysis use.
-> It is not yet authorised to publish the redistributed data; the repo is
-> private and there is no public site.
+> re-formats those lists into a typed dataset and a static site for data
+> analysis. Please visit his site for the canonical lists.
 
 ## The site
 
@@ -19,7 +18,9 @@ for now.
 - **Per-event analytics pages** — world-record progression, best mark per
   year, age-at-performance scatter, decade leaders, and top countries
   (charts drawn with vendored uPlot).
-- **Per-athlete career pages** plus an athlete index.
+- **Per-athlete career pages** plus an athlete index. An athlete who
+  competed for several countries, or whose DOB is missing on some lists,
+  gets one page (see `_assign_athletes` in `athletes.py`).
 - An in-browser **SQL playground** (DuckDB-WASM) for ad-hoc queries
   against the parquet.
 - A **download** page and an **about** page.
@@ -27,13 +28,13 @@ for now.
 ## Status
 
 - ✅ Scraper, parser, parquet pipeline, static site renderer, local tests
-- ✅ ~375k rows across 190 events; 0.034 % unparsed
+- ✅ ~386k rows across 190 events; 0.015 % unparsed
 - ✅ Weekly auto-refresh via `update-data.yml` cron + dated GitHub Releases
 - ✅ Public hosting (GitHub Pages)
 
 ## Use the data
 
-The whole dataset is one parquet file (~4 MB) and a CSV mirror (~70 MB,
+The whole dataset is one parquet file (~10 MB) and a CSV mirror (~70 MB,
 ~10 MB gzipped). Both are refreshed weekly via GitHub Actions and attached
 to a dated [release](https://github.com/thomascamminady/alltimeathletics/releases).
 Stable URLs always point at the latest snapshot:
@@ -103,16 +104,21 @@ Two columns need care:
 
 ```bash
 make sync       # install deps via uv
-make scrape     # fetch + parse → data/alltime_athletics.parquet (~2 min cold)
+make data       # download the latest published parquet + manifest into data/
+make scrape     # or: re-scrape + parse locally → data/ (~2 min cold)
 make site       # render the static site into ./site/
 make serve      # http://localhost:8766
-make test       # parser + schema + data-accessibility tests
-make ci-local   # lint + typecheck + test (mirrors CI)
-make all        # everything
+make test       # parser + schema + data-accessibility tests (need data/)
+make ci-local   # format + lint + typecheck + test (mirrors CI)
+make all        # sync + data + ci-local + site
 ```
 
 `make help` lists every target. The HTML cache lives under `.cache/` so
 re-runs only re-fetch when something changed.
+
+The dataset is **not committed to git**: it is published as GitHub Release
+assets, and CI, the Pages deploy and `make data` all download it from
+there. Python is pinned in `.python-version`.
 
 ## Layout
 
@@ -123,17 +129,23 @@ src/alltimeathletics/
   parse.py       # <PRE>-block parser, family-aware
   pipeline.py    # scrape + parse → parquet + manifest
   site.py        # render the static site + per-event JSON from the parquet
+  analytics.py   # per-event + per-athlete analytics computed at build time
+  athletes.py    # athlete identity resolution + career pages
+  charts.py      # small server-rendered SVG charts
+  sql_examples.py# example queries for the SQL playground
   flags.py       # IOC code → flag-emoji map used by the templates
 templates/       # base, index, event, analytics, athlete, athlete_index,
                  #   sql, download, about
 static/          # style.css, lite-table.js (custom sortable/filterable
-                 #   table), vendored uPlot (uplot.min.js/.css) +
-                 #   uplot-helpers.js for the charts
-data/            # parquet, manifest.json (per-event JSON is generated, not committed)
+                 #   table), athlete.js (athlete page), vendored uPlot
+                 #   (uplot.min.js/.css) + uplot-helpers.js for the charts
+data/            # not in git: `make data` or `make scrape` fills it
 tests/           # parser + schema + data-accessibility tests
 .github/workflows/
-  ci.yml           # tests on every push
-  update-data.yml  # weekly cron: scrape, commit parquet, cut dated release
+  ci.yml           # format, lint, typecheck, tests on every push / PR
+  update-data.yml  # weekly cron: scrape, validate, and if the data changed,
+                   #   cut a dated release and dispatch the deploy
+  deploy.yml       # build the site from a release and publish to Pages
 ```
 
 ## Credit

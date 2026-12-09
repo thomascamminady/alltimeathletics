@@ -76,7 +76,7 @@ class AuditRun:
 def audit_run() -> AuditRun:
     """Re-run the page audit in-process against the current parquet + HTML cache."""
     if not audit_pages.PARQUET.exists():
-        pytest.skip(f"{audit_pages.PARQUET} not present; run `make scrape`")
+        pytest.skip(f"{audit_pages.PARQUET} not present; run `make data` (or `make scrape`)")
     if not audit_pages.CACHE_DIR.exists():
         pytest.skip(f"{audit_pages.CACHE_DIR} not present; run pipeline with --cache-dir")
     import polars as pl

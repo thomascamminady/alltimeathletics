@@ -20,7 +20,7 @@ PARQUET = REPO_ROOT / "data" / "alltime_athletics.parquet"
 @pytest.fixture(scope="session")
 def built_site(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if not PARQUET.exists():
-        pytest.skip("parquet absent — run `make scrape` first")
+        pytest.skip("parquet absent — run `make data` (or `make scrape`) first")
     out = tmp_path_factory.mktemp("site")
     result = subprocess.run(
         [sys.executable, "-m", "alltimeathletics.site", "--out", str(out)],

@@ -266,10 +266,16 @@ def _compute_event_analytics(df: pl.DataFrame, slug: str, meta: dict[str, Any]) 
             pl.col("name").is_not_null() & (pl.col("athlete_slug") != "")
         )
         if not pool.is_empty():
+            # Group by athlete, not by (name, country): one athlete can hold
+            # top-100 marks under two countries (see ``_assign_athletes``).
+            # Show the country of their most recent mark in the pool.
             athlete_counts = (
-                pool.group_by(["name", "country", "athlete_slug"])
-                .len()
-                .rename({"len": "count"})
+                pool.group_by("athlete_slug")
+                .agg(
+                    pl.col("name").first(),
+                    pl.col("country").sort_by(["date", "country"], nulls_last=True).last(),
+                    pl.len().alias("count"),
+                )
                 .filter(pl.col("count") > 1)
                 # Break count ties alphabetically (name, then slug) so the
                 # displayed top-8 and ``max_count`` reference are stable.

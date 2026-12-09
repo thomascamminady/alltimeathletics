@@ -5,24 +5,38 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v6
+      # The Python version comes from .python-version. Without that pin uv
+      # picks the newest interpreter it can find, which broke the weekly
+      # refresh for five weeks when 3.15 shipped before pyarrow had wheels.
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
       - name: Sync deps
         run: uv sync --frozen
 
+      - name: Check formatting with ruff
+        run: uv run ruff format --check src tests scripts
+
       - name: Lint with ruff
         run: uv run ruff check src tests scripts
 
       - name: Type check with ty
         run: uv run ty check src
+
+      # The dataset lives on GitHub Releases, not in git; the data-quality
+      # tests run against the latest published snapshot.
+      - name: Fetch latest data snapshot
+        run: make data REPO="$GITHUB_REPOSITORY"
 
       - name: Run test suite
         run: uv run pytest -q

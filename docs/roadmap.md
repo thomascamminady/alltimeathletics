@@ -22,8 +22,8 @@ off as they ship.
 
 ## Tier 2 — moderate effort, real value
 
-- [ ] **#8** Athlete pages — `/athlete/<slug>.html` for the top ~500
-  athletes, listing every mark across events.
+- [x] **#8** Athlete pages — `/athlete/<slug>.html` for every athlete with
+  2+ entries, listing every mark across events.
 - [ ] **#9** Country leaderboard view — `/country/<code>.html` showing
   best mark per event for each country.
 - [ ] **#10** Index page upgrade — show top 3 marks per event inline as
@@ -46,7 +46,7 @@ off as they ship.
   what % of top-100 marks across events are by athletes that age?
 - [ ] **#15** Dark-mode polish — `color-scheme: light dark` is declared
   but borders/gray panels aren't theme-aware.
-- [ ] **#16** Per-event CSV download button (header), not just the
+- [x] **#16** Per-event CSV download button (header), not just the
   global CSV.
 
 ## Housekeeping / polish

@@ -1,12 +1,14 @@
 name: Deploy site to GitHub Pages
 
-# Builds ./site/ via `make site` (uses the committed data/ parquet — no
-# scraping happens here) and publishes it to GitHub Pages.
+# Builds ./site/ from the data snapshot on GitHub Releases (no scraping
+# happens here) and publishes it to GitHub Pages.
 #
 # Triggers:
-#   - push to main that touches site-relevant inputs
-#   - completion of "Update data (weekly)" so a fresh parquet auto-redeploys
-#   - manual dispatch (also: `make trigger-deploy`)
+#   - push to main that touches site-relevant code
+#   - dispatch from "Update data (weekly)" after it publishes a new snapshot;
+#     it passes the new release tag as `data_tag`
+#   - manual dispatch (also: `make trigger-deploy`), which builds from the
+#     latest release
 
 on:
   push:
@@ -15,14 +17,17 @@ on:
       - "src/**"
       - "templates/**"
       - "static/**"
-      - "data/**"
       - "pyproject.toml"
       - "uv.lock"
+      - ".python-version"
+      - "Makefile"
       - ".github/workflows/deploy.yml"
-  workflow_run:
-    workflows: ["Update data (weekly)"]
-    types: [completed]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      data_tag:
+        description: "Release tag to build from (empty = latest release)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -36,17 +41,25 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # When triggered by workflow_run, only deploy if the upstream run succeeded.
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
       - name: Sync deps
         run: uv sync --frozen
+
+      - name: Fetch data snapshot
+        env:
+          DATA_TAG: ${{ inputs.data_tag }}
+        run: |
+          if [ -n "$DATA_TAG" ]; then
+            make data DATA_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${DATA_TAG}"
+          else
+            make data REPO="$GITHUB_REPOSITORY"
+          fi
 
       - name: Render site
         run: |
@@ -54,7 +67,7 @@ jobs:
           uv run python -m alltimeathletics.site --out site/ --site_root "/${REPO_NAME}/"
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
@@ -66,4 +79,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

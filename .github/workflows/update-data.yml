@@ -2,22 +2,24 @@ name: Update data (weekly)
 
 # Weekly refresh of the alltime-athletics mirror.
 #
+# The dataset lives on GitHub Releases, not in git: committing a ~10 MB
+# parquet every week grew the repository without bound.
+#
 # Flow
 # ----
 # 1. Scrape every event page (sequential, polite UA, ~3 min total).
 # 2. Parse → ``data/alltime_athletics.parquet`` + ``data/manifest.json``.
 # 3. Run the schema + audit tests against the freshly produced parquet.
-#    The audit fails loudly if any new unexplained mismatch appears.
-# 4. If ``data/`` is unchanged: exit clean (no PR, no release, no deploy).
-#    The diff check is the gate — most days nothing has changed and the
-#    job exits in ~3 min without spending bandwidth on a redeploy.
+#    The gates are budgeted (see tests/quality_policy.py): routine upstream
+#    quirks warn, only parser-breakage-sized anomalies fail.
+# 4. Compare the new parquet's *content* with the latest release. If it is
+#    unchanged, stop: no release, no deploy. (The manifest is ignored here
+#    because it carries the scrape timestamp, which always differs.)
 # 5. Otherwise:
-#    a. Commit the parquet + manifest straight to ``main`` (signed by the
-#       Actions bot; the parquet is ~4 MB so no LFS needed).
-#    b. Generate ``alltime_athletics.csv`` (~70 MB) and a gzip'd version
-#       (~10 MB) on the runner — these don't go in git.
-#    c. Cut a dated GitHub Release ``data-YYYY-MM-DD`` with the parquet,
-#       CSV, gzipped CSV, and manifest attached as assets.
+#    a. Generate ``alltime_athletics.csv`` (~70 MB) and a gzip'd copy (~10 MB).
+#    b. Cut a dated GitHub Release ``data-YYYY-MM-DD`` with the parquet,
+#       manifest, CSV and gzipped CSV attached.
+#    c. Dispatch the Pages deploy for that release tag.
 #
 # Users get stable download URLs that always point at the latest snapshot::
 #
@@ -31,14 +33,13 @@ name: Update data (weekly)
 
 on:
   schedule:
-    # Weekly at 04:00 UTC. Larsson posts updates throughout the week, so
-    # checking once a day keeps the mirror fresh; the diff gate (step 4)
-    # ensures no commit/deploy happens on days where nothing has changed.
+    # Mondays at 04:00 UTC.
     - cron: "0 4 * * 1"
   workflow_dispatch: {} # also runnable from the Actions tab
 
 permissions:
-  contents: write # commit to main + create releases
+  contents: write # create releases
+  actions: write # dispatch the Pages deploy
 
 concurrency:
   # If a manual dispatch fires while the cron run is in flight, queue it.
@@ -49,17 +50,20 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Need full history so we can push a commit back.
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v6
+      # Python comes from .python-version (see ci.yml for why it is pinned).
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
       - name: Sync deps
         run: uv sync --frozen
+
+      - name: Fetch previous snapshot
+        # A missing release (first run, or a deleted one) just means
+        # "everything is new"; don't fail the refresh over it.
+        run: make data REPO="$GITHUB_REPOSITORY" DATA_DIR=previous || echo "No previous snapshot."
 
       - name: Scrape + parse
         # Use a run-local --cache-dir so the audit step (next) can re-read
@@ -97,21 +101,24 @@ jobs:
             tests/test_qoi.py \
             tests/test_data_access.py \
             tests/test_audit.py \
-            -v 2>&1 | tee /tmp/validate.log
+            -v 2>&1 | tee "$RUNNER_TEMP/validate.log"
 
       - name: Report data-quality anomalies
         # Relaxing the gates must not mean going blind: whatever the run chose
         # to tolerate is republished here so it stays reviewable at a glance.
         if: always()
         run: |
+          LOG="$RUNNER_TEMP/validate.log"
           {
             echo "## Data-quality report"
             echo
-            if grep -q "warnings summary" /tmp/validate.log; then
+            if [ ! -f "$LOG" ]; then
+              echo "Validation did not run (an earlier step failed)."
+            elif grep -q "warnings summary" "$LOG"; then
               echo "Anomalies tolerated this run (within budget):"
               echo
               echo '```'
-              sed -n '/warnings summary/,/^-- Docs:/p' /tmp/validate.log \
+              sed -n '/warnings summary/,/^-- Docs:/p' "$LOG" \
                 | grep -E "UserWarning" | sed 's/^ *//'
               echo '```'
             else
@@ -119,16 +126,26 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Detect changes in data/
+      - name: Compare with the latest release
         id: diff
         run: |
-          if git diff --quiet -- data/; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No data changes; nothing to commit or release."
-          else
+          if [ ! -f previous/alltime_athletics.parquet ]; then
+            echo "No previous snapshot to compare against; treating as changed."
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            git diff --stat -- data/
+            exit 0
           fi
+          uv run python - <<'EOF'
+          import os
+
+          import polars as pl
+
+          new = pl.read_parquet("data/alltime_athletics.parquet")
+          old = pl.read_parquet("previous/alltime_athletics.parquet")
+          changed = not new.equals(old)
+          print(f"rows: {old.height} -> {new.height}; changed={changed}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"changed={str(changed).lower()}\n")
+          EOF
 
       - name: Generate CSV + gzipped CSV
         if: steps.diff.outputs.changed == 'true'
@@ -141,33 +158,32 @@ jobs:
           gzip --keep --best alltime_athletics.csv
           ls -lh alltime_athletics.csv* data/alltime_athletics.parquet data/manifest.json
 
-      - name: Commit parquet + manifest to main
-        if: steps.diff.outputs.changed == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/alltime_athletics.parquet data/manifest.json
-          git commit -m "data: weekly refresh $(date -u +%Y-%m-%d)
-
-          Auto-generated by .github/workflows/update-data.yml.
-          Row count and per-event diagnostics in data/manifest.json."
-          git push origin HEAD:main
-
       - name: Cut dated release with CSV + parquet attached
+        id: release
         if: steps.diff.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          DATE=$(date -u +%Y-%m-%d)
+          TAG="data-$(date -u +%Y-%m-%d)"
           ROWS=$(uv run python -c "import json; print(json.load(open('data/manifest.json'))['n_rows'])")
-          gh release create "data-$DATE" \
-            data/alltime_athletics.parquet \
-            data/manifest.json \
-            alltime_athletics.csv \
-            alltime_athletics.csv.gz \
-            --title "Weekly data snapshot $DATE" \
-            --notes "Automated weekly refresh of Peter Larsson's alltime-athletics.com data.
+          ASSETS="data/alltime_athletics.parquet data/manifest.json alltime_athletics.csv alltime_athletics.csv.gz"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # A second run on the same day (e.g. a manual dispatch after the
+            # cron) refreshes that day's assets instead of failing.
+            gh release upload "$TAG" $ASSETS --clobber
+          else
+            gh release create "$TAG" $ASSETS \
+              --title "Weekly data snapshot $(date -u +%Y-%m-%d)" \
+              --notes "Automated weekly refresh of Peter Larsson's alltime-athletics.com data.
 
           - **${ROWS} rows** across all events
 
-          See [README](https://github.com/${{ github.repository }}#readme) for the schema."
+          See [README](https://github.com/${GITHUB_REPOSITORY}#readme) for the schema."
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the site from the new release
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --ref main -f data_tag="${{ steps.release.outputs.tag }}"

@@ -46,7 +46,7 @@ from alltimeathletics.analytics import (
     _compute_event_meta,
     _recent_additions,
 )
-from alltimeathletics.athletes import _athlete_slug_expr, _render_athlete_pages
+from alltimeathletics.athletes import _assign_athletes, _render_athlete_pages
 from alltimeathletics.charts import _render_year_bars_svg
 from alltimeathletics.events import EVENTS
 from alltimeathletics.flags import flag_emoji_map, ioc_to_emoji
@@ -100,15 +100,20 @@ def _event_sort_key(ev: Any) -> tuple[int, float, str]:
 
 
 def _hash_static_assets(static_dir: Path) -> str:
-    """Short content hash of the CSS so the cache key flips when CSS changes.
+    """Short content hash of every file in ``static/``.
 
-    Tabulator + js bundles are vendored and rarely change; only the
-    handwritten stylesheet really matters for cache invalidation, so we
-    only hash that. Returns 8 hex chars — enough to avoid collisions in
-    practice without bloating every link href.
+    Every asset URL carries this as ``?v=``, so any edit to the stylesheet
+    or to a handwritten script (``lite-table.js``, ``athlete.js``, ...) flips
+    the cache key. Paths are hashed along with contents, in sorted order, so
+    the result is stable across machines. Returns 8 hex chars — enough to
+    avoid collisions in practice without bloating every link href.
     """
-    css = (static_dir / "style.css").read_bytes()
-    return hashlib.sha256(css).hexdigest()[:8]
+    digest = hashlib.sha256()
+    for path in sorted(p for p in static_dir.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(static_dir).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:8]
 
 
 def _git_commit_hash() -> str | None:
@@ -152,11 +157,11 @@ def render(*, out: str = "site", site_root: str = "/") -> None:
 
     df = pl.read_parquet(out_data / PARQUET_NAME)
 
-    # Pre-compute athlete slugs once and attach to the dataframe — both the
+    # Resolve athletes once and attach the slug to the dataframe — both the
     # per-event JSON (for in-table name links) and the per-athlete pages
     # need them, and we want one canonical mapping. Relays don't get
     # athlete pages (the "name" is a team like "USA"); their slug is "".
-    df = df.with_columns(_athlete_slug_expr().alias("athlete_slug"))
+    df, athlete_meta = _assign_athletes(df)
 
     # Skip "career" pages for athletes with fewer than this many entries.
     # A one-entry career page is just a single row already visible in the
@@ -193,9 +198,9 @@ def render(*, out: str = "site", site_root: str = "/") -> None:
         undefined=StrictUndefined,
     )
 
-    # Cache-bust the stylesheet on its content hash, not on scraped_at.
-    # Otherwise CSS changes shipped between data refreshes never invalidate
-    # in users' browsers (and locally during development).
+    # Cache-bust static assets on their content hash, not on scraped_at.
+    # Otherwise CSS/JS changes shipped between data refreshes never
+    # invalidate in users' browsers (and locally during development).
     static_version = _hash_static_assets(STATIC_SRC)
 
     common: dict[str, Any] = {
@@ -396,6 +401,7 @@ def render(*, out: str = "site", site_root: str = "/") -> None:
         wr_values=wr_values,
         main_section_by_slug=main_section_by_slug,
         flags_json=flags_json,
+        athlete_meta=athlete_meta,
     )
 
     # Athlete index — JSON sidecar + HTML page.
