@@ -58,6 +58,18 @@ function destroyChart() {
   _container.innerHTML = "";
 }
 
+// Always anchor the % of WR axis at 100 so marks read against the world
+// record even when the athlete never reached it. A (non-legal) mark above
+// 100 extends the axis so its dot stays visible; tick labels still cap at
+// 100 (see the y-axis splits). Never narrower than 2 points, or the
+// one-decimal labels repeat ("99.9% 99.9% 99.9%").
+function pctOfWRRange(u, dMin, dMax) {
+  if (dMin == null || dMax == null) return [dMin, dMax];
+  const hi = Math.max(dMax, 100);
+  const lo = Math.min(dMin, hi - 2);
+  return [lo - (hi - lo) * 0.05, hi];
+}
+
 function renderChart() {
   destroyChart();
   const yMode = state.mode === "all" ? "pct_wr" : state.yMode;
@@ -129,7 +141,6 @@ function renderChart() {
   }
 
   const fmtY = (v) => yMode === "pct_wr" ? v.toFixed(1) + "%" : AthHelpers.fmtMark(v, family);
-  const fmtX = (v) => state.xAxis === "age" ? v.toFixed(0) : Math.round(v).toString();
 
   const tooltip = AthHelpers.makeTooltip((u, idx) => {
     const row = _used[idx];
@@ -150,22 +161,19 @@ function renderChart() {
     series,
     legend: { show: state.mode === "all", live: false },
     cursor: { drag: { x: false, y: false }, points: { size: 10 } },
-    scales: yMode === "pct_wr"
-      // Always anchor the % of WR axis at 100 so users can read marks
-      // relative to the world record even when the athlete never reached
-      // it. If a perf is *above* 100 (a non-legal mark beating the legal
-      // WR), keep its dot visible by extending dMax — but tick labels
-      // still cap at 100 (see splits below).
-      ? { y: { range: (u, dMin, dMax) => [dMin, Math.max(dMax, 100)] } }
-      : {},
+    scales: {
+      // x is a fractional year or age: tick on whole years/ages only.
+      x: AthHelpers.wholeUnitScale(AthHelpers.YEAR_UNIT),
+      y: { range: yMode === "pct_wr" ? pctOfWRRange : AthHelpers.markRange },
+    },
     axes: [
       {
+        ...AthHelpers.wholeUnitAxis(AthHelpers.YEAR_UNIT),
         stroke: colors.muted,
         grid: { stroke: colors.border, width: 1 },
         ticks: { stroke: colors.border },
         label: state.xAxis === "age" ? "age (years)" : "",
         labelSize: state.xAxis === "age" ? 28 : 14,
-        values: (u, vals) => vals.map(fmtX),
       },
       {
         stroke: colors.muted,
@@ -210,15 +218,24 @@ window.addEventListener("resize", () => {
   if (_uplot) _uplot.setSize({ width: _container.clientWidth, height: CHART_HEIGHT });
 });
 
+// % of WR exists only for main-list marks in events with a WR (see
+// pctOfWR). Offering the toggle without one led to "No data to display".
+// `slug` null asks about any event (the "All events" view).
+function comparableToWR(slug) {
+  return ENTRIES.some((e) => (slug == null || e.event_slug === slug) && pctOfWR(e) != null);
+}
+
 function updateControls() {
   const slug = state.eventSlug;
   const isAll = state.mode === "all";
-  const hasWR = !isAll && slug != null && (slug in WR_VALUES);
+  const canPct = !isAll && slug != null && comparableToWR(slug);
 
   const evWrap = document.getElementById("chart-event-wrap");
   evWrap.style.display = isAll ? "none" : "";
 
   const allBtn = document.getElementById("chart-all");
+  allBtn.disabled = !isAll && !comparableToWR(null);
+  allBtn.title = allBtn.disabled ? "No main-list marks to compare with world records" : "";
   allBtn.setAttribute("aria-pressed", isAll ? "true" : "false");
   allBtn.classList.toggle("btn-on", isAll);
 
@@ -230,8 +247,10 @@ function updateControls() {
 
   const wrBtn = document.getElementById("chart-ymode");
   const wrActive = isAll || state.yMode === "pct_wr";
-  wrBtn.disabled = !isAll && !hasWR;
-  wrBtn.title = (!isAll && !hasWR) ? "No world record for this event" : "";
+  wrBtn.disabled = !isAll && !canPct;
+  wrBtn.title = (isAll || canPct) ? ""
+    : slug in WR_VALUES ? "No main-list marks to compare with the world record"
+    : "No world record for this event";
   wrBtn.setAttribute("aria-pressed", wrActive ? "true" : "false");
   wrBtn.classList.toggle("btn-on", wrActive);
 }
@@ -254,7 +273,7 @@ function updateControls() {
 
   select.addEventListener("change", () => {
     state.eventSlug = select.value;
-    if (!(state.eventSlug in WR_VALUES)) state.yMode = "mark";
+    if (!comparableToWR(state.eventSlug)) state.yMode = "mark";
     updateControls(); renderChart();
   });
   document.getElementById("chart-all").addEventListener("click", () => {

@@ -19,8 +19,18 @@ def _decade_ticks(year_min: int, year_max: int) -> list[int]:
     return list(range(lo, hi + 1, 10))
 
 
+# Year labels are ~28 px wide at the chart's font size; closer than this they
+# overlap ("19581960").
+_MIN_LABEL_GAP_PX = 32.0
+
+
 def _render_year_bars_svg(points: list[dict[str, Any]]) -> str:
-    """Entries-per-year vertical bars."""
+    """Entries-per-year vertical bars.
+
+    Each year gets an equal slot and its bar is centred in it, so the first
+    and last bars sit fully inside the plot. The first and last years are
+    always labelled; decade labels fill in between where they don't collide.
+    """
     if len(points) < 2:
         return ""
     W, H = 560, 160
@@ -35,16 +45,16 @@ def _render_year_bars_svg(points: list[dict[str, Any]]) -> str:
     if x_min == x_max or c_max == 0:
         return ""
 
+    span = x_max - x_min + 1
+    slot_w = (plot_right - plot_left) / span
+    # Width is slightly less than the slot so neighbouring bars separate.
+    bar_w = max(slot_w * 0.85, 1.0)
+
     def sx(yr: float) -> float:
-        return _scale(yr, x_min, x_max, plot_left, plot_right)
+        return plot_left + (yr - x_min + 0.5) * slot_w
 
     def sy(c: float) -> float:
         return _scale(c, 0, c_max, plot_bot, plot_top)
-
-    span = x_max - x_min + 1
-    # Bars sit centered on each year; width is slightly less than the slot.
-    slot_w = (plot_right - plot_left) / max(span, 1)
-    bar_w = max(slot_w * 0.85, 1.0)
 
     bars = "".join(
         '<rect class="bar" x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" '
@@ -58,8 +68,13 @@ def _render_year_bars_svg(points: list[dict[str, Any]]) -> str:
         for p in points
     )
 
-    # Decade x-axis labels
-    decade_years = _decade_ticks(int(x_min), int(x_max))
+    # Decade x-axis labels, skipping any that would collide with a kept label.
+    kept = [sx(x_min), sx(x_max)]
+    decade_years = []
+    for yr in _decade_ticks(int(x_min), int(x_max)):
+        if all(abs(sx(yr) - k) >= _MIN_LABEL_GAP_PX for k in kept):
+            decade_years.append(yr)
+            kept.append(sx(yr))
     label_x = "".join(
         f'<text x="{sx(yr):.1f}" y="{H - 8}" text-anchor="middle" class="ax-grid">{yr}</text>'
         for yr in decade_years
