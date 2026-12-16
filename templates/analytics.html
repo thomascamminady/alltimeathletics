@@ -228,7 +228,6 @@
     }[c]));
   }
 
-  function epochYear(year) { return Date.UTC(year, 0, 1) / 1000; }
   function epochDate(s) { return AthHelpers.epochSecondsFromIsoDate(s); }
 
   function makeChart(container, opts, data) {
@@ -237,14 +236,7 @@
     return u;
   }
 
-  function fmtAxisX(u, vals) { return vals.map(v => new Date(v * 1000).getUTCFullYear().toString()); }
   function fmtAxisMark(u, vals) { return vals.map(v => v == null ? "" : AthHelpers.fmtMark(v, FAMILY)); }
-  function fmtAxisDelta(u, vals) {
-    return vals.map(v => v == null ? "" : (v > 0 ? "+" : "") + AthHelpers.fmtMark(Math.abs(v), FAMILY));
-  }
-  function fmtAxisPct(u, vals) {
-    return vals.map(v => v == null ? "" : v.toFixed(2) + "%");
-  }
 
   // ---- Combined performance history --------------------------------
   // One chart with three independently toggleable layers sharing a y-axis:
@@ -402,8 +394,14 @@
         series,
         legend: { show: false },
         cursor: { drag: { x: false, y: false }, points: { size: 9 } },
+        // Tick on 1 January of whole years only; short-history events
+        // otherwise got month ticks all labelled with the same year.
+        scales: {
+          x: AthHelpers.wholeUnitScale(AthHelpers.EPOCH_YEAR_UNIT),
+          y: { range: AthHelpers.markRange },
+        },
         axes: [
-          { stroke: colors.muted, grid: { stroke: colors.border }, ticks: { stroke: colors.border }, values: fmtAxisX, space: 60 },
+          { ...AthHelpers.wholeUnitAxis(AthHelpers.EPOCH_YEAR_UNIT), stroke: colors.muted, grid: { stroke: colors.border }, ticks: { stroke: colors.border }, space: 60 },
           { stroke: colors.muted, grid: { stroke: colors.border }, ticks: { stroke: colors.border }, label: "mark", labelSize: 30, size: 64, values: fmtAxisMark },
         ],
         plugins: [tooltip],
@@ -503,9 +501,12 @@
         ],
         legend: { show: false },
         cursor: { drag: { x: false, y: false }, points: { size: 8 } },
-        scales: { x: { time: false } },
+        scales: {
+          x: AthHelpers.wholeUnitScale(AthHelpers.YEAR_UNIT),
+          y: { range: AthHelpers.markRange },
+        },
         axes: [
-          { stroke: colors.muted, grid: { stroke: colors.border }, ticks: { stroke: colors.border }, label: "age (years)", labelSize: 28, values: (u, vals) => vals.map(v => v.toFixed(0)) },
+          { ...AthHelpers.wholeUnitAxis(AthHelpers.YEAR_UNIT), stroke: colors.muted, grid: { stroke: colors.border }, ticks: { stroke: colors.border }, label: "age (years)", labelSize: 28 },
           { stroke: colors.muted, grid: { stroke: colors.border }, ticks: { stroke: colors.border }, label: "mark", labelSize: 30, size: 64, values: fmtAxisMark },
         ],
         plugins: [tooltip],
